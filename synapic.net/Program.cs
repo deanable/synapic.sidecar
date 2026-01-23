@@ -15,11 +15,14 @@ namespace synapic.net
         {
             // To run the console test, uncomment the line below and change return type to async Task
             // await RunConsoleTest();
+            
+            // To test the processing pipeline, uncomment the line below and change return type to async Task
+            // await TestProcessingPipeline();
 
             System.Windows.Forms.Application.SetHighDpiMode(System.Windows.Forms.HighDpiMode.SystemAware);
             System.Windows.Forms.Application.EnableVisualStyles();
             System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
-            System.Windows.Forms.Application.Run(new Form1());
+            System.Windows.Forms.Application.Run(new UI.MainForm());
         }
 
         static async Task RunConsoleTest()

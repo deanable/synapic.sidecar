@@ -1,0 +1,229 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Windows.Forms;
+using synapic.net.Domain.Enums;
+
+namespace synapic.net.UI.Controls;
+
+/// <summary>
+/// Step 2: Tagging Engine Configuration (Local inference only for now)
+/// </summary>
+public partial class Step2TaggingControl : UserControl
+{
+    private readonly MainForm _mainForm;
+    private ComboBox _cmbModelId;
+    private ComboBox _cmbTask;
+    private TrackBar _trackConfidence;
+    private Label _lblConfidenceValue;
+    private ComboBox _cmbDevice;
+
+    public Step2TaggingControl(MainForm mainForm)
+    {
+        _mainForm = mainForm;
+        InitializeComponent();
+    }
+
+    private void InitializeComponent()
+    {
+        this.Size = new System.Drawing.Size(980, 580);
+        this.BackColor = System.Drawing.Color.White;
+
+        // Title
+        var lblTitle = new Label
+        {
+            Text = "Configure Tagging Engine",
+            Font = new System.Drawing.Font("Segoe UI", 16, System.Drawing.FontStyle.Bold),
+            Location = new System.Drawing.Point(20, 20),
+            Size = new System.Drawing.Size(400, 35)
+        };
+
+        // Provider (hardcoded to Local for now)
+        var lblProvider = new Label
+        {
+            Text = "Provider: Local (TorchSharp)",
+            Location = new System.Drawing.Point(20, 80),
+            Size = new System.Drawing.Size(300, 20),
+            Font = new System.Drawing.Font("Segoe UI", 10, System.Drawing.FontStyle.Bold)
+        };
+
+        // Model selection
+        var lblModel = new Label
+        {
+            Text = "Model:",
+            Location = new System.Drawing.Point(20, 120),
+            Size = new System.Drawing.Size(100, 20)
+        };
+
+        _cmbModelId = new ComboBox
+        {
+            Location = new System.Drawing.Point(20, 145),
+            Size = new System.Drawing.Size(300, 25),
+            DropDownStyle = ComboBoxStyle.DropDownList
+        };
+        LoadAvailableModels();
+
+        // Task selection
+        var lblTask = new Label
+        {
+            Text = "Task Type:",
+            Location = new System.Drawing.Point(20, 185),
+            Size = new System.Drawing.Size(100, 20)
+        };
+
+        _cmbTask = new ComboBox
+        {
+            Location = new System.Drawing.Point(20, 210),
+            Size = new System.Drawing.Size(300, 25),
+            DropDownStyle = ComboBoxStyle.DropDownList
+        };
+        _cmbTask.Items.AddRange(new object[]
+        {
+            "Image Classification",
+            "Zero-Shot Classification",
+            "Image to Text",
+            "Image-Text to Text (VLM)"
+        });
+        _cmbTask.SelectedIndex = 0;
+
+        // Confidence threshold
+        var lblConfidence = new Label
+        {
+            Text = "Confidence Threshold:",
+            Location = new System.Drawing.Point(20, 250),
+            Size = new System.Drawing.Size(200, 20)
+        };
+
+        _trackConfidence = new TrackBar
+        {
+            Location = new System.Drawing.Point(20, 275),
+            Size = new System.Drawing.Size(300, 45),
+            Minimum = 1,
+            Maximum = 100,
+            Value = 50,
+            TickFrequency = 10
+        };
+        _trackConfidence.ValueChanged += (s, e) =>
+        {
+            _lblConfidenceValue.Text = $"{_trackConfidence.Value}%";
+            SaveConfiguration();
+        };
+
+        _lblConfidenceValue = new Label
+        {
+            Text = "50%",
+            Location = new System.Drawing.Point(330, 285),
+            Size = new System.Drawing.Size(50, 20),
+            Font = new System.Drawing.Font("Segoe UI", 10, System.Drawing.FontStyle.Bold)
+        };
+
+        // Device selection
+        var lblDevice = new Label
+        {
+            Text = "Device:",
+            Location = new System.Drawing.Point(20, 335),
+            Size = new System.Drawing.Size(100, 20)
+        };
+
+        _cmbDevice = new ComboBox
+        {
+            Location = new System.Drawing.Point(20, 360),
+            Size = new System.Drawing.Size(150, 25),
+            DropDownStyle = ComboBoxStyle.DropDownList
+        };
+        _cmbDevice.Items.AddRange(new object[] { "CPU", "CUDA (GPU)" });
+        _cmbDevice.SelectedIndex = 0;
+
+        // Help text
+        var lblHelp = new Label
+        {
+            Text = "Lower threshold = more tags (less strict)\nHigher threshold = fewer tags (more strict)",
+            Location = new System.Drawing.Point(20, 400),
+            Size = new System.Drawing.Size(400, 40),
+            Font = new System.Drawing.Font("Segoe UI", 8, System.Drawing.FontStyle.Italic),
+            ForeColor = System.Drawing.Color.Gray
+        };
+
+        // Add controls
+        this.Controls.Add(lblTitle);
+        this.Controls.Add(lblProvider);
+        this.Controls.Add(lblModel);
+        this.Controls.Add(_cmbModelId);
+        this.Controls.Add(lblTask);
+        this.Controls.Add(_cmbTask);
+        this.Controls.Add(lblConfidence);
+        this.Controls.Add(_trackConfidence);
+        this.Controls.Add(_lblConfidenceValue);
+        this.Controls.Add(lblDevice);
+        this.Controls.Add(_cmbDevice);
+        this.Controls.Add(lblHelp);
+
+        // Load saved configuration
+        LoadSavedConfiguration();
+
+        // Wire up change events
+        _cmbModelId.SelectedIndexChanged += (s, e) => SaveConfiguration();
+        _cmbTask.SelectedIndexChanged += (s, e) => SaveConfiguration();
+        _cmbDevice.SelectedIndexChanged += (s, e) => SaveConfiguration();
+    }
+
+    private void LoadAvailableModels()
+    {
+        try
+        {
+            var baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            var modelsDir = Path.Combine(baseDir, "models");
+
+            if (Directory.Exists(modelsDir))
+            {
+                var modelFolders = Directory.GetDirectories(modelsDir)
+                    .Select(Path.GetFileName)
+                    .ToArray();
+
+                if (modelFolders.Length > 0)
+                {
+                    _cmbModelId.Items.AddRange(modelFolders!);
+                    _cmbModelId.SelectedIndex = 0;
+                }
+                else
+                {
+                    _cmbModelId.Items.Add("(No models found)");
+                    _cmbModelId.SelectedIndex = 0;
+                }
+            }
+            else
+            {
+                _cmbModelId.Items.Add("(models folder not found)");
+                _cmbModelId.SelectedIndex = 0;
+            }
+        }
+        catch
+        {
+            _cmbModelId.Items.Add("(Error loading models)");
+            _cmbModelId.SelectedIndex = 0;
+        }
+    }
+
+    private void LoadSavedConfiguration()
+    {
+        if (!string.IsNullOrEmpty(_mainForm.Session.Engine.ModelId))
+        {
+            var index = _cmbModelId.FindStringExact(_mainForm.Session.Engine.ModelId);
+            if (index >= 0) _cmbModelId.SelectedIndex = index;
+        }
+
+        _cmbTask.SelectedIndex = (int)_mainForm.Session.Engine.Task;
+        _trackConfidence.Value = _mainForm.Session.Engine.ConfidenceThreshold;
+        _lblConfidenceValue.Text = $"{_trackConfidence.Value}%";
+        _cmbDevice.SelectedIndex = _mainForm.Session.Engine.Device == "cuda" ? 1 : 0;
+    }
+
+    private void SaveConfiguration()
+    {
+        _mainForm.Session.Engine.Provider = InferenceProvider.Local;
+        _mainForm.Session.Engine.ModelId = _cmbModelId.SelectedItem?.ToString() ?? "";
+        _mainForm.Session.Engine.Task = (ModelTask)_cmbTask.SelectedIndex;
+        _mainForm.Session.Engine.ConfidenceThreshold = _trackConfidence.Value;
+        _mainForm.Session.Engine.Device = _cmbDevice.SelectedIndex == 1 ? "cuda" : "cpu";
+    }
+}
