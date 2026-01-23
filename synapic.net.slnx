@@ -1,5 +1,5 @@
 <Solution>
-  <Project Path="sidecar.synapic.net/sidecar.synapic.net.pyproj" Type="888888a0-9f3d-457c-b088-3a5042f75d52">
+  <Project Path="sidecar.synapic.net/sidecar.synapic.net.pyproj" Type="888888a0-9f3d-457c-b088-3a5042f75d52" Id="7b1d545f-1d69-47f2-8b16-5aa1b1d76ba4">
     <Build Project="false" />
   </Project>
   <Project Path="synapic.net/synapic.net.csproj" />
