@@ -8,14 +8,14 @@ using static TorchSharp.torch;
 
 namespace synapic.net.Core.ML
 {
-    public class CnnEngine : IDisposable
+    public class InferenceEngine : IDisposable
     {
         private jit.ScriptModule? _model;
         private Dictionary<int, string>? _labels;
         private ModelConfig? _config;
         private readonly string _modelDir;
 
-        public CnnEngine(string modelDir)
+        public InferenceEngine(string modelDir)
         {
             _modelDir = modelDir;
         }

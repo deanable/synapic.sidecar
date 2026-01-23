@@ -56,7 +56,7 @@ namespace synapic.net.Core.ML
             // Return as float array
             var count = (int)embedding.shape[1];
             var result = new float[count];
-            System.Runtime.InteropServices.Marshal.Copy(embedding.data_ptr(), result, 0, count);
+            embedding.data<float>().CopyTo(result);
             
             return result;
         }

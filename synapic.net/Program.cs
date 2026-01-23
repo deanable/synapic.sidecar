@@ -2,6 +2,7 @@
 using System.IO;
 using System.Net.Http;
 using System.Threading.Tasks;
+using System.Windows.Forms;
 using synapic.net.Core.ML;
 using synapic.net.Core.Services;
 
@@ -10,7 +11,18 @@ namespace synapic.net
     static class Program
     {
         [STAThread]
-        static async Task Main()
+        static void Main()
+        {
+            // To run the console test, uncomment the line below and change return type to async Task
+            // await RunConsoleTest();
+
+            System.Windows.Forms.Application.SetHighDpiMode(System.Windows.Forms.HighDpiMode.SystemAware);
+            System.Windows.Forms.Application.EnableVisualStyles();
+            System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
+            System.Windows.Forms.Application.Run(new Form1());
+        }
+
+        static async Task RunConsoleTest()
         {
             Console.WriteLine("Synapic .NET Phase 1: The Bridge");
             Console.WriteLine("================================");
@@ -94,6 +106,61 @@ namespace synapic.net
 
             Console.WriteLine("\nPress any key to exit...");
             Console.ReadKey();
+        }
+
+        /// <summary>
+        /// Test method for the processing pipeline (Phase 2)
+        /// Uncomment in Main() to test before UI is ready
+        /// </summary>
+        static async Task TestProcessingPipeline()
+        {
+            var orchestrator = CreateTestOrchestrator();
+            
+            var session = new Application.Configuration.SessionConfig
+            {
+                DataSource = new Application.Configuration.DataSourceConfig
+                {
+                    Type = Domain.Enums.DataSourceType.Local,
+                    LocalPath = @"C:\Users\Dean\source\repos\synapic.net\synapic.net\bin\Debug\net10.0-windows",  // Change to your test folder
+                    LocalRecursive = false
+                },
+                Engine = new Application.Configuration.EngineConfig
+                {
+                    Provider = Domain.Enums.InferenceProvider.Local,
+                    ModelId = "vit-base",  // Name of folder in models/
+                    Task = Domain.Enums.ModelTask.ImageClassification,
+                    ConfidenceThreshold = 10,
+                    Device = "cpu"
+                }
+            };
+
+            Console.WriteLine("=== Synapic .NET Phase 2 Test ===\n");
+            
+            var results = await orchestrator.ProcessAsync(
+                session,
+                onLog: msg => Console.WriteLine(msg),
+                onProgress: new Progress<(int current, int total, float percentage)>(
+                    p => Console.WriteLine($"Progress: {p.current}/{p.total} ({p.percentage:P0})")),
+                CancellationToken.None);
+
+            Console.WriteLine($"\n=== Test Complete ===");
+            Console.WriteLine($"Total: {results.Count}");
+            Console.WriteLine($"Succeeded: {results.Count(r => r.Status == Domain.Enums.ProcessingStatus.Success)}");
+            Console.WriteLine($"Failed: {results.Count(r => r.Status == Domain.Enums.ProcessingStatus.Failed)}");
+        }
+
+        static Application.Services.ProcessingOrchestrator CreateTestOrchestrator()
+        {
+            var dataSourceProvider = new Infrastructure.DataSources.LocalFileSystemProvider();
+            var inferenceEngine = new Infrastructure.Inference.LocalTorchSharpEngine();
+            var tagExtractor = new Infrastructure.ImageProcessing.TagExtractor();
+            var metadataWriter = new Infrastructure.Metadata.BasicMetadataWriter();
+
+            return new Application.Services.ProcessingOrchestrator(
+                dataSourceProvider,
+                inferenceEngine,
+                tagExtractor,
+                metadataWriter);
         }
     }
 }
