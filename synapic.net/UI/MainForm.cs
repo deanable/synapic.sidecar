@@ -1,6 +1,7 @@
 using System;
 using System.Windows.Forms;
 using synapic.net.Application.Configuration;
+using synapic.net.UI.Services;
 
 namespace synapic.net.UI;
 
@@ -9,11 +10,15 @@ namespace synapic.net.UI;
 /// </summary>
 public partial class MainForm : Form
 {
-    private readonly SessionConfig _session;
+    private SessionConfig _session;
     private TabControl _tabControl;
     private Button _btnNext;
     private Button _btnPrevious;
     private Button _btnCancel;
+    
+    // Step controls (needed for config reloading)
+    private Controls.Step1DataSourceControl? _step1Control;
+    private Controls.Step2TaggingControl? _step2Control;
 
     public SessionConfig Session => _session;
 
@@ -21,7 +26,14 @@ public partial class MainForm : Form
     {
         InitializeComponent();
         _session = new SessionConfig();
+        
+        // Load saved configuration
+        LoadSavedConfiguration();
+        
         InitializeUI();
+        
+        // Subscribe to FormClosing event for auto-save
+        this.FormClosing += MainForm_FormClosing;
     }
 
     private void InitializeComponent()
@@ -81,21 +93,25 @@ public partial class MainForm : Form
         navigationPanel.Controls.Add(_btnNext);
         navigationPanel.Controls.Add(_btnCancel);
 
-        // Create step tabs
-        var step1 = new Controls.Step1DataSourceControl(this);
-        var step2 = new Controls.Step2TaggingControl(this);
+        // Create step tabs (store references for config reload)
+        _step1Control = new Controls.Step1DataSourceControl(this);
+        _step2Control = new Controls.Step2TaggingControl(this);
         var step3 = new Controls.Step3ProcessControl(this);
         var step4 = new Controls.Step4ResultsControl(this);
 
-        _tabControl.TabPages.Add(new TabPage("Step 1: Data Source") { Controls = { step1 } });
-        _tabControl.TabPages.Add(new TabPage("Step 2: Tagging Engine") { Controls = { step2 } });
+        _tabControl.TabPages.Add(new TabPage("Step 1: Data Source") { Controls = { _step1Control } });
+        _tabControl.TabPages.Add(new TabPage("Step 2: Tagging Engine") { Controls = { _step2Control } });
         _tabControl.TabPages.Add(new TabPage("Step 3: Process") { Controls = { step3 } });
         _tabControl.TabPages.Add(new TabPage("Step 4: Results") { Controls = { step4 } });
 
-        step1.Dock = DockStyle.Fill;
-        step2.Dock = DockStyle.Fill;
+        _step1Control.Dock = DockStyle.Fill;
+        _step2Control.Dock = DockStyle.Fill;
         step3.Dock = DockStyle.Fill;
         step4.Dock = DockStyle.Fill;
+        
+        // Notify controls to load from session after they're initialized
+        _step1Control.LoadConfiguration();
+        _step2Control.LoadConfiguration();
 
         _tabControl.SelectedIndexChanged += TabControl_SelectedIndexChanged;
 
@@ -147,6 +163,36 @@ public partial class MainForm : Form
         if (stepIndex >= 0 && stepIndex < _tabControl.TabPages.Count)
         {
             _tabControl.SelectedIndex = stepIndex;
+        }
+    }
+    
+    private void LoadSavedConfiguration()
+    {
+        try
+        {
+            var config = ConfigPersistenceService.Load();
+            if (config != null)
+            {
+                _session = config;
+            }
+        }
+        catch (Exception ex)
+        {
+            // Log but don't block - just use defaults
+            System.Diagnostics.Debug.WriteLine($"Failed to load config: {ex.Message}");
+        }
+    }
+    
+    private void MainForm_FormClosing(object? sender, FormClosingEventArgs e)
+    {
+        try
+        {
+            ConfigPersistenceService.Save(_session);
+        }
+        catch (Exception ex)
+        {
+            // Log but don't block closing
+            System.Diagnostics.Debug.WriteLine($"Failed to save config: {ex.Message}");
         }
     }
 }

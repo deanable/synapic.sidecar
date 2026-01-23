@@ -424,6 +424,34 @@ public partial class Step1DataSourceControl : UserControl
             }
         }
     }
+    
+    /// <summary>
+    /// Load configuration from session into UI controls
+    /// </summary>
+    public void LoadConfiguration()
+    {
+        var config = _mainForm.Session.DataSource;
+        
+        // Set data source type
+        _rbLocal.Checked = config.Type == DataSourceType.Local;
+        _rbDaminion.Checked = config.Type == DataSourceType.Daminion;
+        
+        // Load local settings
+        if (!string.IsNullOrEmpty(config.LocalPath))
+        {
+            _txtLocalPath.Text = config.LocalPath;
+            _chkRecursive.Checked = config.LocalRecursive;
+        }
+        
+        // Load Daminion settings
+        if (!string.IsNullOrEmpty(config.DaminionUrl))
+        {
+            _txtDaminionUrl.Text = config.DaminionUrl;
+            _txtDaminionUser.Text = config.DaminionUser;
+            _txtDaminionPassword.Text = config.DaminionPassword;
+            // Note: Collection will need to be reloaded via LoadCollections button
+        }
+    }
 
     private class CollectionItem
     {

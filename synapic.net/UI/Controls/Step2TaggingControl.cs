@@ -159,7 +159,7 @@ public partial class Step2TaggingControl : UserControl
         this.Controls.Add(lblHelp);
 
         // Load saved configuration
-        LoadSavedConfiguration();
+        LoadConfiguration();
 
         // Wire up change events
         _cmbModelId.SelectedIndexChanged += (s, e) => SaveConfiguration();
@@ -204,7 +204,10 @@ public partial class Step2TaggingControl : UserControl
         }
     }
 
-    private void LoadSavedConfiguration()
+    /// <summary>
+    /// Load configuration from session into UI controls
+    /// </summary>
+    public void LoadConfiguration()
     {
         if (!string.IsNullOrEmpty(_mainForm.Session.Engine.ModelId))
         {
