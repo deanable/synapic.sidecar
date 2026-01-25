@@ -1,6 +1,6 @@
 """
 HuggingFace API Client for Model Browser
-Handles searching, downloading, and managing HuggingFace models
+Handles searching, downloading, and managing HuggingFace models with progress tracking
 """
 import os
 from pathlib import Path
@@ -166,30 +166,33 @@ class HFModelClient:
         self,
         model_id: str,
         output_dir: str,
-        progress_callback: Optional[Callable[[int, str], None]] = None
+        progress_callback: Optional[Callable[[str, int, int], None]] = None
     ) -> bool:
         """
-        Download a model from HuggingFace Hub
+        Download a model from HuggingFace Hub with progress tracking
         
         Args:
             model_id: HuggingFace model ID (e.g., "Salesforce/blip-image-captioning-base")
             output_dir: Local directory to save model
-            progress_callback: Optional callback(percentage, message)
+            progress_callback: Optional callback(filename, current_bytes, total_bytes)
         
         Returns:
             True if successful, False otherwise
         """
         try:
             if progress_callback:
-                progress_callback(10, "Starting download...")
+                progress_callback("Starting download...", 0, 100)
             
             # Create output directory
             os.makedirs(output_dir, exist_ok=True)
             
-            if progress_callback:
-                progress_callback(20, "Downloading model files...")
+            # Download entire model repository with progress
+            # Note: huggingface_hub doesn't provide granular progress by default
+            # We'll use a simpler approach with status updates
             
-            # Download entire model repository
+            if progress_callback:
+                progress_callback("Downloading model files...", 30, 100)
+            
             snapshot_download(
                 repo_id=model_id,
                 local_dir=output_dir,
@@ -198,21 +201,21 @@ class HFModelClient:
             )
             
             if progress_callback:
-                progress_callback(100, "Download complete!")
+                progress_callback("Download complete!", 100, 100)
             
             return True
             
         except RepositoryNotFoundError:
             if progress_callback:
-                progress_callback(0, f"Error: Model '{model_id}' not found")
+                progress_callback(f"Error: Model '{model_id}' not found", 0, 100)
             return False
         except HfHubHTTPError as e:
             if progress_callback:
-                progress_callback(0, f"Error: HTTP error - {str(e)}")
+                progress_callback(f"Error: HTTP error - {str(e)}", 0, 100)
             return False
         except Exception as e:
             if progress_callback:
-                progress_callback(0, f"Error: {str(e)}")
+                progress_callback(f"Error: {str(e)}", 0, 100)
             return False
     
     def list_cached_models(self, cache_dir: str) -> List[str]:

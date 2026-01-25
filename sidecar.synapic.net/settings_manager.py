@@ -1,14 +1,15 @@
 """
 Settings Manager for HuggingFace Model Browser
-Handles persistent storage of user preferences and configuration
+Handles persistent storage using Windows Registry (like the main .NET app)
 """
-import json
-import os
+import winreg
 from pathlib import Path
 from typing import Optional
 
 class SettingsManager:
-    """Manages application settings with JSON persistence"""
+    """Manages application settings with Windows Registry persistence"""
+    
+    REGISTRY_PATH = r"Software\Synapic.NET\Sidecar"
     
     DEFAULT_SETTINGS = {
         "hf_api_key": "",
@@ -21,28 +22,56 @@ class SettingsManager:
         "window_height": 700
     }
     
-    def __init__(self, settings_file: str = "settings.json"):
-        self.settings_file = Path(settings_file)
+    def __init__(self):
         self.settings = self.DEFAULT_SETTINGS.copy()
         self.load()
     
     def load(self) -> None:
-        """Load settings from JSON file"""
-        if self.settings_file.exists():
-            try:
-                with open(self.settings_file, 'r') as f:
-                    loaded = json.load(f)
-                    self.settings.update(loaded)
-            except Exception as e:
-                print(f"Warning: Could not load settings: {e}")
+        """Load settings from Windows Registry"""
+        try:
+            key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.REGISTRY_PATH, 0, winreg.KEY_READ)
+            
+            # Load each setting
+            for setting_name in self.settings.keys():
+                try:
+                    value, _ = winreg.QueryValueEx(key, setting_name)
+                    # Convert boolean strings back to bool
+                    if isinstance(self.settings[setting_name], bool):
+                        self.settings[setting_name] = value == "True" or value == 1
+                    elif isinstance(self.settings[setting_name], int):
+                        self.settings[setting_name] = int(value)
+                    else:
+                        self.settings[setting_name] = value
+                except FileNotFoundError:
+                    # Setting doesn't exist, use default
+                    pass
+            
+            winreg.CloseKey(key)
+        except FileNotFoundError:
+            # Registry key doesn't exist yet, will be created on first save
+            pass
+        except Exception as e:
+            print(f"Warning: Could not load settings from registry: {e}")
     
     def save(self) -> None:
-        """Save settings to JSON file"""
+        """Save settings to Windows Registry"""
         try:
-            with open(self.settings_file, 'w') as f:
-                json.dump(self.settings, f, indent=2)
+            # Create or open the key
+            key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.REGISTRY_PATH)
+            
+            # Save each setting
+            for setting_name, value in self.settings.items():
+                if isinstance(value, bool):
+                    # Store booleans as DWORD (0 or 1)
+                    winreg.SetValueEx(key, setting_name, 0, winreg.REG_DWORD, 1 if value else 0)
+                elif isinstance(value, int):
+                    winreg.SetValueEx(key, setting_name, 0, winreg.REG_DWORD, value)
+                else:
+                    winreg.SetValueEx(key, setting_name, 0, winreg.REG_SZ, str(value))
+            
+            winreg.CloseKey(key)
         except Exception as e:
-            print(f"Error saving settings: {e}")
+            print(f"Error saving settings to registry: {e}")
     
     def get(self, key: str, default=None):
         """Get a setting value"""

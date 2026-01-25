@@ -1,0 +1,10 @@
+{
+  "hf_api_key": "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",
+  "model_root": "./models",
+  "cache_dir": "",
+  "default_task_filter": "all",
+  "auto_convert_torchscript": true,
+  "sort_by": "downloads",
+  "window_width": 900,
+  "window_height": 700
+}
