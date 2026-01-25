@@ -1,14 +1,15 @@
 """
 HuggingFace API Client for Model Browser
-Handles searching, downloading, and managing HuggingFace models with progress tracking
+Handles searching, downloading, and managing HuggingFace models with accurate size retrieval
 """
 import os
 from pathlib import Path
 from typing import List, Dict, Optional, Callable
 from dataclasses import dataclass
-from huggingface_hub import HfApi, hf_hub_download, snapshot_download
+from huggingface_hub import HfApi, hf_hub_download, snapshot_download, list_repo_files
 from huggingface_hub.utils import RepositoryNotFoundError, HfHubHTTPError
 import requests
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 @dataclass
 class ModelInfo:
@@ -43,7 +44,8 @@ class ModelInfo:
             if mb < 1024:
                 return f"{mb:.0f} MB"
             else:
-                return f"{mb/1024:.1f} GB"
+                gb = mb / 1024
+                return f"{gb:.1f} GB"
         return "Unknown"
 
 class HFModelClient:
@@ -63,6 +65,48 @@ class HFModelClient:
     def __init__(self, api_key: Optional[str] = None):
         self.api = HfApi(token=api_key)
         self.api_key = api_key
+    
+    def _fetch_remote_size(self, url: str) -> int:
+        """Fetch file size using HEAD request"""
+        try:
+            resp = requests.head(url, timeout=10, allow_redirects=True)
+            resp.raise_for_status()
+            return int(resp.headers.get("content-length", 0))
+        except Exception:
+            return 0
+    
+    def _get_model_size(self, model_id: str) -> int:
+        """Get total model size by listing all files and summing their sizes"""
+        try:
+            # List all files in the repository
+            files = list_repo_files(repo_id=model_id, revision="main", token=self.api_key)
+            
+            # Get file info from HF API
+            model_info = self.api.model_info(model_id)
+            total_size = 0
+            
+            # Try to get sizes from siblings (file list with metadata)
+            if hasattr(model_info, 'siblings') and model_info.siblings:
+                for sibling in model_info.siblings:
+                    if hasattr(sibling, 'size') and sibling.size:
+                        total_size += sibling.size
+                    elif hasattr(sibling, 'rfilename'):
+                        # Fallback: construct URL and do HEAD request
+                        url = f"https://huggingface.co/{model_id}/resolve/main/{sibling.rfilename}"
+                        total_size += self._fetch_remote_size(url)
+            else:
+                # Fallback: use HEAD requests for each file
+                urls = [f"https://huggingface.co/{model_id}/resolve/main/{fn}" for fn in files]
+                # Parallel HEAD requests for speed
+                with ThreadPoolExecutor(max_workers=8) as executor:
+                    futures = {executor.submit(self._fetch_remote_size, url): url for url in urls}
+                    for future in as_completed(futures):
+                        total_size += future.result()
+            
+            return total_size
+        except Exception as e:
+            print(f"Error getting model size for {model_id}: {e}")
+            return 0
     
     def search_models(
         self,
@@ -117,8 +161,9 @@ class HFModelClient:
                 # Determine task
                 task = self._determine_task(model)
                 
-                # Get model size (approximate from card data if available)
-                model_size = self._estimate_model_size(model)
+                # Get model size (this will be slow, so we'll do it lazily)
+                # For now, set to None and calculate on-demand
+                model_size = None
                 
                 model_info = ModelInfo(
                     model_id=model.modelId,
@@ -140,6 +185,16 @@ class HFModelClient:
             print(f"Error searching models: {e}")
             return []
     
+    def get_model_size_async(self, model_id: str, callback: Optional[Callable[[int], None]] = None) -> None:
+        """Get model size asynchronously and call callback with result"""
+        def _fetch():
+            size = self._get_model_size(model_id)
+            if callback:
+                callback(size)
+        
+        import threading
+        threading.Thread(target=_fetch, daemon=True).start()
+    
     def _determine_task(self, model) -> str:
         """Determine task type from model metadata"""
         pipeline_tag = getattr(model, 'pipeline_tag', None)
@@ -156,12 +211,6 @@ class HFModelClient:
         
         return "Unknown"
     
-    def _estimate_model_size(self, model) -> Optional[int]:
-        """Estimate model size from available metadata"""
-        # This is approximate - actual size would require downloading
-        # Could be enhanced by checking model card or repo files
-        return None
-    
     def download_model(
         self,
         model_id: str,
@@ -174,7 +223,7 @@ class HFModelClient:
         Args:
             model_id: HuggingFace model ID (e.g., "Salesforce/blip-image-captioning-base")
             output_dir: Local directory to save model
-            progress_callback: Optional callback(filename, current_bytes, total_bytes)
+            progress_callback: Optional callback(message, current, total)
         
         Returns:
             True if successful, False otherwise
@@ -186,13 +235,10 @@ class HFModelClient:
             # Create output directory
             os.makedirs(output_dir, exist_ok=True)
             
-            # Download entire model repository with progress
-            # Note: huggingface_hub doesn't provide granular progress by default
-            # We'll use a simpler approach with status updates
-            
             if progress_callback:
                 progress_callback("Downloading model files...", 30, 100)
             
+            # Download entire model repository
             snapshot_download(
                 repo_id=model_id,
                 local_dir=output_dir,
@@ -254,6 +300,9 @@ class HFModelClient:
             author = parts[0] if len(parts) > 1 else "unknown"
             model_name = parts[1] if len(parts) > 1 else parts[0]
             
+            # Get accurate size
+            model_size = self._get_model_size(model_id)
+            
             return ModelInfo(
                 model_id=model_id,
                 author=author,
@@ -263,7 +312,7 @@ class HFModelClient:
                 task=self._determine_task(model),
                 pipeline_tag=getattr(model, 'pipeline_tag', None),
                 library_name=getattr(model, 'library_name', None),
-                model_size=self._estimate_model_size(model)
+                model_size=model_size
             )
         except Exception as e:
             print(f"Error getting model info: {e}")
