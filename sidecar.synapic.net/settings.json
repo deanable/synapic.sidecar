@@ -1,5 +1,5 @@
 {
-  "hf_api_key": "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",
+  "hf_api_key": "",
   "model_root": "./models",
   "cache_dir": "",
   "default_task_filter": "all",
