@@ -17,6 +17,7 @@ class SettingsManager:
         "cache_dir": "",  # Empty = use HF default
         "default_task_filter": "all",
         "auto_convert_torchscript": True,
+        "cleanup_hf_cache": True,  # Delete HF files after conversion
         "sort_by": "downloads",
         "window_width": 900,
         "window_height": 700
@@ -113,6 +114,14 @@ class SettingsManager:
     @auto_convert_torchscript.setter
     def auto_convert_torchscript(self, value: bool):
         self.set("auto_convert_torchscript", value)
+    
+    @property
+    def cleanup_hf_cache(self) -> bool:
+        return self.settings.get("cleanup_hf_cache", True)
+    
+    @cleanup_hf_cache.setter
+    def cleanup_hf_cache(self, value: bool):
+        self.set("cleanup_hf_cache", value)
     
     def get_model_root_path(self) -> Path:
         """Get model root as Path object, create if doesn't exist"""

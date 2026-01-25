@@ -12,6 +12,7 @@ import sys
 
 from settings_manager import SettingsManager
 from hf_api_client import HFModelClient, ModelInfo
+from utils import cleanup_hf_cache, format_bytes
 
 class ModelBrowserGUI:
     """Main GUI application for browsing and downloading HuggingFace models"""
@@ -36,9 +37,7 @@ class ModelBrowserGUI:
         self._setup_window()
         self._create_widgets()
         self._load_cached_models()
-        
-        # Initial search
-        self.search_models()
+        self.search_models() # Initial model load
     
     def _setup_window(self):
         """Configure main window"""
@@ -175,6 +174,16 @@ class ModelBrowserGUI:
             state=tk.DISABLED
         )
         self.convert_btn.pack(side=tk.RIGHT, padx=(0, 5))
+
+        # Progress frame
+        progress_frame = ttk.Frame(self.browser_tab)
+        progress_frame.pack(fill=tk.X, padx=10, pady=(0, 10))
+        
+        self.progress_label = ttk.Label(progress_frame, text="")
+        self.progress_label.pack(fill=tk.X)
+        
+        self.progress_bar = ttk.Progressbar(progress_frame, mode='determinate', maximum=100)
+        self.progress_bar.pack(fill=tk.X, pady=(5, 0))
     
     def _create_downloads_tab(self):
         """Create downloads management tab"""
@@ -238,9 +247,17 @@ class ModelBrowserGUI:
             text="Automatically convert models to TorchScript after download",
             variable=self.auto_convert_var
         ).grid(row=4, column=0, sticky=tk.W, pady=(0, 20))
+
+        # Cleanup HF cache option
+        self.cleanup_cache_var = tk.BooleanVar(value=self.settings.cleanup_hf_cache)
+        ttk.Checkbutton(
+            settings_frame,
+            text="Delete HuggingFace cache files after conversion (keep only .pt)",
+            variable=self.cleanup_cache_var
+        ).grid(row=5, column=0, sticky=tk.W, pady=(0, 20))
         
         # Save button
-        ttk.Button(settings_frame, text="Save Settings", command=self.save_settings).grid(row=5, column=0, sticky=tk.E)
+        ttk.Button(settings_frame, text="Save Settings", command=self.save_settings).grid(row=6, column=0, sticky=tk.E)
         
         settings_frame.columnconfigure(0, weight=1)
     
@@ -305,6 +322,31 @@ class ModelBrowserGUI:
                 self.convert_btn.config(state=tk.NORMAL)
             else:
                 self.convert_btn.config(state=tk.DISABLED)
+            
+            # Fetch accurate size if not known (and not already downloaded)
+            if self.selected_model.model_size is None and self.selected_model.folder_name not in self.cached_models:
+                self.progress_label.config(text="Fetching accurate model size...")
+                self.hf_client.get_model_size_async(
+                    self.selected_model.model_id,
+                    lambda size: self.root.after(0, lambda: self._update_model_size(size))
+                )
+
+    def _update_model_size(self, size: int):
+        """Update model size in UI after fetching"""
+        # Ensure the currently selected model is still the same one
+        if self.selected_model and size > 0:
+             self.selected_model.model_size = size
+             self._update_model_details(self.selected_model)
+             self.progress_label.config(text="")
+             
+             # Also update in treeview
+             for item_id in self.models_tree.get_children():
+                 vals = self.models_tree.item(item_id)['values']
+                 if vals[0] == self.selected_model.display_name:
+                     new_vals = list(vals)
+                     new_vals[2] = self.selected_model.size_mb
+                     self.models_tree.item(item_id, values=new_vals)
+                     break
     
     def _update_model_details(self, model: ModelInfo):
         """Update model details panel"""
@@ -337,10 +379,20 @@ Pipeline: {model.pipeline_tag or 'N/A'}"""
         
         # Disable button during download
         self.download_btn.config(state=tk.DISABLED, text="Downloading...")
+        self.progress_bar.config(value=0)
+        self.progress_label.config(text="Starting download...")
         
         def download_thread():
-            def progress_callback(percentage, message):
-                self.root.after(0, lambda: self.download_btn.config(text=f"Downloading... {percentage}%"))
+            def progress_callback(message, current, total):
+                def update_ui():
+                    self.progress_label.config(text=message)
+                    if total > 0:
+                        self.progress_bar.config(mode='determinate', maximum=total, value=current)
+                    else:
+                        self.progress_bar.config(mode='indeterminate')
+                        self.progress_bar.start(10)
+
+                self.root.after(0, update_ui)
             
             success = self.hf_client.download_model(
                 self.selected_model.model_id,
@@ -355,8 +407,11 @@ Pipeline: {model.pipeline_tag or 'N/A'}"""
     def _on_download_complete(self, success: bool):
         """Handle download completion"""
         self.download_btn.config(state=tk.NORMAL, text="Download Selected Model")
+        self.progress_bar.stop()
+        self.progress_bar.config(value=100, mode='determinate')
         
         if success:
+            self.progress_label.config(text="Download complete!")
             messagebox.showinfo("Success", "Model downloaded successfully!")
             self._load_cached_models()
             self.search_models()  # Refresh to show downloaded status
@@ -365,6 +420,7 @@ Pipeline: {model.pipeline_tag or 'N/A'}"""
             if self.settings.auto_convert_torchscript:
                 self.convert_selected_model()
         else:
+            self.progress_label.config(text="Download failed.")
             messagebox.showerror("Error", "Failed to download model. Check console for details.")
     
     def convert_selected_model(self):
@@ -399,24 +455,55 @@ Pipeline: {model.pipeline_tag or 'N/A'}"""
             "--task", task
         ]
         
-        messagebox.showinfo("Converting", f"Converting model to TorchScript...\nThis may take several minutes.")
+        self.progress_label.config(text="Converting to TorchScript... This may take several minutes.")
+        self.progress_bar.config(mode='indeterminate')
+        self.progress_bar.start(10)
         
+        # Disable buttons
+        self.convert_btn.config(state=tk.DISABLED)
+        self.download_btn.config(state=tk.DISABLED)
+
         def convert_thread():
             try:
                 result = subprocess.run(cmd, capture_output=True, text=True)
                 success = result.returncode == 0
-                self.root.after(0, lambda: self._on_convert_complete(success, result.stdout, result.stderr))
+                
+                # Cleanup if enabled and conversion enabled
+                cleanup_result = None
+                if success and self.settings.cleanup_hf_cache:
+                    cleanup_result = cleanup_hf_cache(model_dir)
+
+                self.root.after(0, lambda: self._on_convert_complete(success, result.stdout, result.stderr, cleanup_result))
             except Exception as e:
-                self.root.after(0, lambda: messagebox.showerror("Error", f"Conversion failed: {str(e)}"))
+                self.root.after(0, lambda: self._on_convert_error(str(e)))
         
         threading.Thread(target=convert_thread, daemon=True).start()
     
-    def _on_convert_complete(self, success: bool, stdout: str, stderr: str):
+    def _on_convert_complete(self, success: bool, stdout: str, stderr: str, cleanup_result: tuple = None):
         """Handle conversion completion"""
+        self.progress_bar.stop()
+        self.progress_bar.config(mode='determinate', value=100)
+        self.convert_btn.config(state=tk.NORMAL)
+        self.download_btn.config(state=tk.NORMAL)
+        
         if success:
-            messagebox.showinfo("Success", "Model converted to TorchScript successfully!")
+            msg = "Model converted to TorchScript successfully!"
+            if cleanup_result:
+                bytes_freed, deleted_files = cleanup_result
+                msg += f"\n\nCleaned up {len(deleted_files)} files.\nFreed {format_bytes(bytes_freed)}."
+            
+            self.progress_label.config(text="Conversion complete!")
+            messagebox.showinfo("Success", msg)
         else:
+            self.progress_label.config(text="Conversion failed.")
             messagebox.showerror("Error", f"Conversion failed:\n{stderr}")
+            
+    def _on_convert_error(self, error_msg: str):
+         self.progress_bar.stop()
+         self.convert_btn.config(state=tk.NORMAL)
+         self.download_btn.config(state=tk.NORMAL)
+         self.progress_label.config(text="Conversion Error")
+         messagebox.showerror("Error", f"Conversion failed: {error_msg}")
     
     def _load_cached_models(self):
         """Load list of cached/downloaded models"""
@@ -431,7 +518,7 @@ Pipeline: {model.pipeline_tag or 'N/A'}"""
             
             # Calculate size
             size = sum(f.stat().st_size for f in model_path.rglob('*') if f.is_file())
-            size_mb = f"{size / (1024*1024):.1f} MB"
+            size_mb = format_bytes(size)
             
             # Convert folder name back to model ID
             model_id = model_folder.replace('--', '/')
@@ -454,6 +541,7 @@ Pipeline: {model.pipeline_tag or 'N/A'}"""
         self.settings.hf_api_key = self.api_key_entry.get()
         self.settings.model_root = self.model_root_entry.get()
         self.settings.auto_convert_torchscript = self.auto_convert_var.get()
+        self.settings.cleanup_hf_cache = self.cleanup_cache_var.get()
         
         # Reinitialize HF client with new API key
         self.hf_client = HFModelClient(api_key=self.settings.hf_api_key)
