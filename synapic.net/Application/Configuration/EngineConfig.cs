@@ -44,6 +44,11 @@ public class EngineConfig
     public string Device { get; set; } = "cpu";
     
     /// <summary>
+    /// Custom path to models folder (if not using default)
+    /// </summary>
+    public string ModelsPath { get; set; } = string.Empty;
+    
+    /// <summary>
     /// Candidate labels for zero-shot classification
     /// </summary>
     public List<string> CandidateLabels { get; set; } = new();

@@ -3,6 +3,7 @@ using System.IO;
 using System.Text.Json;
 using System.Threading.Tasks;
 using synapic.net.Application.Configuration;
+using synapic.net.Infrastructure.Logging;
 
 namespace synapic.net.UI.Services;
 
@@ -35,7 +36,7 @@ public class ConfigPersistenceService
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Failed to load config: {ex.Message}");
+            LoggerFactory.GetLogger().LogError("Failed to load config", ex);
             return new SessionConfig();
         }
     }
@@ -68,7 +69,7 @@ public class ConfigPersistenceService
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Failed to save config: {ex.Message}");
+            LoggerFactory.GetLogger().LogError("Failed to save config", ex);
         }
     }
 }

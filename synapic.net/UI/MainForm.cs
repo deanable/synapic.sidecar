@@ -2,6 +2,7 @@ using System;
 using System.Windows.Forms;
 using synapic.net.Application.Configuration;
 using synapic.net.UI.Services;
+using synapic.net.Infrastructure.Logging;
 
 namespace synapic.net.UI;
 
@@ -170,7 +171,7 @@ public partial class MainForm : Form
     {
         try
         {
-            var config = ConfigPersistenceService.Load();
+            var config = RegistryConfigService.Load();
             if (config != null)
             {
                 _session = config;
@@ -179,7 +180,7 @@ public partial class MainForm : Form
         catch (Exception ex)
         {
             // Log but don't block - just use defaults
-            System.Diagnostics.Debug.WriteLine($"Failed to load config: {ex.Message}");
+            LoggerFactory.GetLogger().LogError("Failed to load config", ex);
         }
     }
     
@@ -187,12 +188,12 @@ public partial class MainForm : Form
     {
         try
         {
-            ConfigPersistenceService.Save(_session);
+            RegistryConfigService.Save(_session);
         }
         catch (Exception ex)
         {
             // Log but don't block closing
-            System.Diagnostics.Debug.WriteLine($"Failed to save config: {ex.Message}");
+            LoggerFactory.GetLogger().LogError("Failed to save config", ex);
         }
     }
 }

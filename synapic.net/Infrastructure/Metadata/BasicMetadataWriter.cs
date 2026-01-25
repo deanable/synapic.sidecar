@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using synapic.net.Application.Interfaces;
 using synapic.net.Domain.Models;
+using synapic.net.Infrastructure.Logging;
 
 namespace synapic.net.Infrastructure.Metadata;
 
@@ -20,10 +21,11 @@ public class BasicMetadataWriter : IMetadataWriter
         string description,
         CancellationToken cancellationToken = default)
     {
-        Console.WriteLine($"[BasicMetadataWriter] Would write to {item.FileName}:");
-        Console.WriteLine($"  Category: {category}");
-        Console.WriteLine($"  Keywords: {string.Join(", ", keywords)}");
-        Console.WriteLine($"  Description: {description}");
+        var logger = LoggerFactory.GetLogger();
+        logger.LogInfo($"[BasicMetadataWriter] Would write to {item.FileName}:");
+        logger.LogInfo($"  Category: {category}");
+        logger.LogInfo($"  Keywords: {string.Join(", ", keywords)}");
+        logger.LogInfo($"  Description: {description}");
         return Task.FromResult(true);
     }
 }

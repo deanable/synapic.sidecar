@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using synapic.net.Core.ML;
 using synapic.net.Core.Services;
+using synapic.net.Infrastructure.Logging;
 
 namespace synapic.net
 {

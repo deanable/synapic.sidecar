@@ -363,3 +363,14 @@ MigrationBackup/
 FodyWeavers.xsd
 # Ignore large model files
 sidecar.synapic.net/models/
+
+# Synapic .NET - Custom ignores
+# Build output logs
+build*.log
+build*.txt
+run.log
+*_errors.txt
+*_final.txt
+*_quiet.txt
+# Application logs directory
+logs/

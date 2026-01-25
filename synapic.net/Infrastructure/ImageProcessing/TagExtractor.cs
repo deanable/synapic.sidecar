@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using synapic.net.Application.Interfaces;
 using synapic.net.Domain.Enums;
 using synapic.net.Domain.Models;
+using synapic.net.Infrastructure.Logging;
 
 namespace synapic.net.Infrastructure.ImageProcessing;
 
@@ -39,7 +40,7 @@ public class TagExtractor : ITagExtractor
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Error extracting tags: {ex.Message}");
+            LoggerFactory.GetLogger().LogError("Error extracting tags", ex);
         }
 
         // Deduplicate keywords

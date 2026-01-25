@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using synapic.net.Application.Configuration;
@@ -10,12 +10,13 @@ using synapic.net.Application.Interfaces;
 using synapic.net.Core.ML;
 using synapic.net.Domain.Enums;
 using synapic.net.Domain.Models;
+using synapic.net.Infrastructure.Logging;
 
 namespace synapic.net.Infrastructure.Inference;
 
 /// <summary>
 /// Local inference engine using TorchSharp with .pt models
-/// Wraps the existing Core.ML.InferenceEngine
+/// Wraps the existing Core.ML.InferenceEngine and auto-detects task type from model config
 /// </summary>
 public class LocalTorchSharpEngine : IInferenceEngine
 {
@@ -30,12 +31,37 @@ public class LocalTorchSharpEngine : IInferenceEngine
         if (string.IsNullOrWhiteSpace(config.ModelId))
             throw new ArgumentException("Model ID is required", nameof(config));
 
-        // Model ID for local inference is the folder name in the models directory
-        var baseDir = AppDomain.CurrentDomain.BaseDirectory;
-        _modelDir = Path.Combine(baseDir, "models", config.ModelId);
+        var logger = LoggerFactory.GetLogger();
+
+        // Use custom models path if set, otherwise use default
+        if (!string.IsNullOrWhiteSpace(config.ModelsPath))
+        {
+            // Custom path: models are directly in the specified folder
+            _modelDir = Path.Combine(config.ModelsPath, config.ModelId);
+        }
+        else
+        {
+            // Default path: models in application's models folder
+            var baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            _modelDir = Path.Combine(baseDir, "models", config.ModelId);
+        }
 
         if (!Directory.Exists(_modelDir))
             throw new DirectoryNotFoundException($"Model directory not found: {_modelDir}");
+
+        logger.LogInfo($"Loading model from: {_modelDir}");
+
+        // Auto-detect task type from model config
+        var detectedTask = DetectTaskType(_modelDir);
+        if (detectedTask.HasValue)
+        {
+            config.Task = detectedTask.Value;
+            logger.LogInfo($"Auto-detected task type: {detectedTask.Value}");
+        }
+        else
+        {
+            logger.LogWarning($"Could not auto-detect task type, using configured: {config.Task}");
+        }
 
         // Load model on thread pool to avoid blocking
         await Task.Run(() =>
@@ -43,6 +69,79 @@ public class LocalTorchSharpEngine : IInferenceEngine
             _engine = new InferenceEngine(_modelDir);
             _engine.Load();
         }, cancellationToken);
+
+        logger.LogInfo("Model loaded successfully");
+    }
+
+    /// <summary>
+    /// Auto-detect task type from model config.json
+    /// Supports multi-modal models by checking architectures and pipeline tags
+    /// </summary>
+    private ModelTask? DetectTaskType(string modelDir)
+    {
+        try
+        {
+            var configPath = Path.Combine(modelDir, "config.json");
+            if (!File.Exists(configPath))
+                return null;
+
+            var json = File.ReadAllText(configPath);
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+
+            // Check for pipeline_tag (HuggingFace models)
+            if (root.TryGetProperty("pipeline_tag", out var pipelineTag))
+            {
+                var tag = pipelineTag.GetString()?.ToLowerInvariant();
+                return tag switch
+                {
+                    "image-classification" => ModelTask.ImageClassification,
+                    "zero-shot-image-classification" => ModelTask.ZeroShotClassification,
+                    "image-to-text" => ModelTask.ImageToText,
+                    "image-text-to-text" => ModelTask.ImageTextToText,
+                    _ => null
+                };
+            }
+
+            // Check for model_type or architectures
+            if (root.TryGetProperty("model_type", out var modelType))
+            {
+                var type = modelType.GetString()?.ToLowerInvariant();
+                return type switch
+                {
+                    "vit" or "resnet" or "efficientnet" or "convnext" => ModelTask.ImageClassification,
+                    "clip" => ModelTask.ZeroShotClassification,
+                    "blip" or "git" or "vit-gpt2" => ModelTask.ImageToText,
+                    "llava" or "instructblip" or "blip-2" => ModelTask.ImageTextToText,
+                    _ => null
+                };
+            }
+
+            // Check architectures array (multi-modal models)
+            if (root.TryGetProperty("architectures", out var architectures) && architectures.ValueKind == JsonValueKind.Array)
+            {
+                var archs = architectures.EnumerateArray()
+                    .Select(a => a.GetString()?.ToLowerInvariant() ?? "")
+                    .ToList();
+
+                // Check for specific architecture patterns
+                if (archs.Any(a => a.Contains("classification")))
+                    return ModelTask.ImageClassification;
+                if (archs.Any(a => a.Contains("clip")))
+                    return ModelTask.ZeroShotClassification;
+                if (archs.Any(a => a.Contains("blip") && !a.Contains("conditional")))
+                    return ModelTask.ImageToText;
+                if (archs.Any(a => a.Contains("llava") || a.Contains("instructblip") || a.Contains("conditional")))
+                    return ModelTask.ImageTextToText;
+            }
+
+            return null;
+        }
+        catch (Exception ex)
+        {
+            LoggerFactory.GetLogger().LogError("Failed to auto-detect task type from config", ex);
+            return null;
+        }
     }
 
     public async Task<InferenceResult> InferAsync(
@@ -56,7 +155,7 @@ public class LocalTorchSharpEngine : IInferenceEngine
         if (!File.Exists(imagePath))
             throw new FileNotFoundException($"Image not found: {imagePath}");
 
-        var stopwatch = Stopwatch.StartNew();
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
 
         // Run inference on thread pool
         var predictions = await Task.Run(() =>

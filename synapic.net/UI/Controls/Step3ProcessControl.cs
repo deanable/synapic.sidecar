@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using synapic.net.Infrastructure.Logging;
 
 namespace synapic.net.UI.Controls;
 
@@ -131,9 +132,12 @@ public partial class Step3ProcessControl : UserControl
 
         try
         {
+            var logger = LoggerFactory.GetLogger();
+            logger.LogInfo("=== Starting Processing Job ===");
             LogMessage("=== Starting Processing Job ===");
 
             // Create orchestrator
+            logger.LogInfo("Creating processing orchestrator...");
             var dataSourceProvider = new Infrastructure.DataSources.LocalFileSystemProvider();
             var inferenceEngine = new Infrastructure.Inference.LocalTorchSharpEngine();
             var tagExtractor = new Infrastructure.ImageProcessing.TagExtractor();
@@ -145,10 +149,16 @@ public partial class Step3ProcessControl : UserControl
                 tagExtractor,
                 metadataWriter);
 
+            logger.LogInfo($"Processing configuration: Source={_mainForm.Session.DataSource.LocalPath}, Model={_mainForm.Session.Engine.ModelId}");
+
             // Run processing
-            await orchestrator.ProcessAsync(
+            var results = await orchestrator.ProcessAsync(
                 _mainForm.Session,
-                onLog: LogMessage,
+                onLog: msg =>
+                {
+                    LogMessage(msg);
+                    logger.LogInfo(msg);
+                },
                 onProgress: new Progress<(int current, int total, float percentage)>(UpdateProgress),
                 cancellationToken: _cts.Token);
 
@@ -157,17 +167,23 @@ public partial class Step3ProcessControl : UserControl
             LogMessage($"Succeeded: {_mainForm.Session.ProcessedItems - _mainForm.Session.FailedItems}");
             LogMessage($"Failed: {_mainForm.Session.FailedItems}");
 
+            logger.LogInfo($"Processing complete. Total: {_mainForm.Session.TotalItems}, Succeeded: {_mainForm.Session.ProcessedItems - _mainForm.Session.FailedItems}, Failed: {_mainForm.Session.FailedItems}");
+
             // Navigate to results
             _mainForm.NavigateToStep(3);
         }
         catch (OperationCanceledException)
         {
             LogMessage("Processing was cancelled.");
+            LoggerFactory.GetLogger().LogInfo("Processing was cancelled by user.");
         }
         catch (Exception ex)
         {
-            LogMessage($"ERROR: {ex.Message}");
-            MessageBox.Show($"Processing failed: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            var errorMsg = $"ERROR: {ex.Message}";
+            LogMessage(errorMsg);
+            LogMessage($"Stack Trace: {ex.StackTrace}");
+            LoggerFactory.GetLogger().LogError("Processing failed", ex);
+            MessageBox.Show($"Processing failed: {ex.Message}\n\nCheck the log for details.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally
         {

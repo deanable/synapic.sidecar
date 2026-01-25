@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using synapic.net.Application.Interfaces;
 using synapic.net.Domain.Models;
 using synapic.net.Infrastructure.Daminion;
+using synapic.net.Infrastructure.Logging;
 
 namespace synapic.net.Infrastructure.Metadata;
 
@@ -42,7 +43,7 @@ public class DaminionMetadataWriter : IMetadataWriter
             // Authenticate
             if (!await client.AuthenticateAsync())
             {
-                Console.WriteLine("Failed to authenticate with Daminion");
+                LoggerFactory.GetLogger().LogError("Failed to authenticate with Daminion");
                 return false;
             }
 
@@ -55,20 +56,21 @@ public class DaminionMetadataWriter : IMetadataWriter
 
             if (success)
             {
-                Console.WriteLine($"[DAMINION] Updated metadata for item {item.DaminionItemId}");
+                var logger = LoggerFactory.GetLogger();
+                logger.LogInfo($"[DAMINION] Updated metadata for item {item.DaminionItemId}");
                 if (!string.IsNullOrEmpty(category))
-                    Console.WriteLine($"  Category: {category}");
+                    logger.LogInfo($"  Category: {category}");
                 if (keywords.Count > 0)
-                    Console.WriteLine($"  Keywords: {string.Join(", ", keywords)}");
+                    logger.LogInfo($"  Keywords: {string.Join(", ", keywords)}");
                 if (!string.IsNullOrEmpty(description))
-                    Console.WriteLine($"  Description: {description.Substring(0, Math.Min(50, description.Length))}...");
+                    logger.LogInfo($"  Description: {description.Substring(0, Math.Min(50, description.Length))}...");
             }
 
             return success;
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Failed to update Daminion metadata: {ex.Message}");
+            LoggerFactory.GetLogger().LogError("Failed to update Daminion metadata", ex);
             return false;
         }
     }
