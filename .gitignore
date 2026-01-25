@@ -362,7 +362,7 @@ MigrationBackup/
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
 # Ignore large model files
-sidecar.synapic.net/models/
+models/
 
 # Synapic .NET - Custom ignores
 # Build output logs
