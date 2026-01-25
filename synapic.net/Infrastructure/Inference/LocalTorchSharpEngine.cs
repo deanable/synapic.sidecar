@@ -20,14 +20,16 @@ namespace synapic.net.Infrastructure.Inference;
 /// </summary>
 public class LocalTorchSharpEngine : IInferenceEngine
 {
-    private InferenceEngine? _engine;
+    private InferenceEngine? _legacyEngine;
+    private BlipInferenceEngine? _blipEngine;
     private string? _modelDir;
     private bool _disposed;
 
-    public bool IsInitialized => _engine != null;
+    public bool IsInitialized => _legacyEngine != null || (_blipEngine != null && _blipEngine.IsInitialized);
 
     public async Task InitializeAsync(EngineConfig config, CancellationToken cancellationToken = default)
     {
+        // 1. Resolve Model Directory
         if (string.IsNullOrWhiteSpace(config.ModelId))
             throw new ArgumentException("Model ID is required", nameof(config));
 
@@ -36,12 +38,10 @@ public class LocalTorchSharpEngine : IInferenceEngine
         // Use custom models path if set, otherwise use default
         if (!string.IsNullOrWhiteSpace(config.ModelsPath))
         {
-            // Custom path: models are directly in the specified folder
             _modelDir = Path.Combine(config.ModelsPath, config.ModelId);
         }
         else
         {
-            // Default path: models in application's models folder
             var baseDir = AppDomain.CurrentDomain.BaseDirectory;
             _modelDir = Path.Combine(baseDir, "models", config.ModelId);
         }
@@ -51,7 +51,7 @@ public class LocalTorchSharpEngine : IInferenceEngine
 
         logger.LogInfo($"Loading model from: {_modelDir}");
 
-        // Auto-detect task type from model config
+        // 2. Auto-detect task type
         var detectedTask = DetectTaskType(_modelDir);
         if (detectedTask.HasValue)
         {
@@ -63,12 +63,24 @@ public class LocalTorchSharpEngine : IInferenceEngine
             logger.LogWarning($"Could not auto-detect task type, using configured: {config.Task}");
         }
 
-        // Load model on thread pool to avoid blocking
-        await Task.Run(() =>
+        // 3. Initialize appropriate engine
+        if (config.Task == ModelTask.ImageToText)
         {
-            _engine = new InferenceEngine(_modelDir);
-            _engine.Load();
-        }, cancellationToken);
+            logger.LogInfo("Initializing BLIP Engine for Image Captioning...");
+            _blipEngine = new BlipInferenceEngine();
+            // BlipEngine handles its own loading on thread pool if needed, but we await it here
+            await _blipEngine.InitializeAsync(config, cancellationToken);
+        }
+        else
+        {
+            logger.LogInfo("Initializing Standard Classification Engine...");
+            // Load legacy model on thread pool
+            await Task.Run(() =>
+            {
+                _legacyEngine = new InferenceEngine(_modelDir);
+                _legacyEngine.Load();
+            }, cancellationToken);
+        }
 
         logger.LogInfo("Model loaded successfully");
     }
@@ -149,46 +161,60 @@ public class LocalTorchSharpEngine : IInferenceEngine
         EngineConfig config,
         CancellationToken cancellationToken = default)
     {
-        if (_engine == null)
+        if (!IsInitialized)
             throw new InvalidOperationException("Engine not initialized. Call InitializeAsync first.");
 
-        if (!File.Exists(imagePath))
-            throw new FileNotFoundException($"Image not found: {imagePath}");
-
-        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-
-        // Run inference on thread pool
-        var predictions = await Task.Run(() =>
+        if (_blipEngine != null)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            return _engine.Predict(imagePath, topK: 5);
-        }, cancellationToken);
+            return await _blipEngine.InferAsync(imagePath, config, cancellationToken);
+        }
 
-        stopwatch.Stop();
-
-        // Convert predictions to expected format for TagExtractor
-        // For image classification, we need List<Dictionary<string, object>>
-        var rawOutput = predictions.Select(p => new Dictionary<string, object>
+        if (_legacyEngine != null)
         {
-            ["label"] = p.Label,
-            ["score"] = p.Confidence
-        }).ToList();
+            if (!File.Exists(imagePath))
+                throw new FileNotFoundException($"Image not found: {imagePath}");
 
-        return new InferenceResult
-        {
-            RawOutput = rawOutput,
-            Task = config.Task,
-            ModelId = config.ModelId,
-            InferenceTimeMs = stopwatch.ElapsedMilliseconds
-        };
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+
+            // Run inference on thread pool
+            var predictions = await Task.Run(() =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return _legacyEngine.Predict(imagePath, topK: 5);
+            }, cancellationToken);
+
+            stopwatch.Stop();
+
+            // Convert predictions to expected format for TagExtractor
+            // For image classification, we need List<Dictionary<string, object>>
+            var rawOutput = predictions.Select(p => new Dictionary<string, object>
+            {
+                ["label"] = p.Label,
+                ["score"] = p.Confidence
+            }).ToList();
+
+            return new InferenceResult
+            {
+                RawOutput = rawOutput,
+                Task = config.Task,
+                ModelId = config.ModelId,
+                InferenceTimeMs = stopwatch.ElapsedMilliseconds
+            };
+        }
+
+        throw new InvalidOperationException("No active engine found.");
     }
 
     public void Dispose()
     {
         if (_disposed) return;
 
-        _engine?.Dispose();
-        _engine = null;
+        _legacyEngine?.Dispose();
+        _legacyEngine = null;
+
+        _blipEngine?.Dispose();
+        _blipEngine = null;
+
         _disposed = true;
     }
 }
